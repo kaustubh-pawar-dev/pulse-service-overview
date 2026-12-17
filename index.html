@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulse · Service overview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7fb;color:#182039;font:14px system-ui;font-variant-numeric:tabular-nums}
+main,nav{width:min(1140px,93%);margin:auto}header{background:white;border-bottom:1px solid #e2e5ef}
+nav,.row,.filters,.cards,.alert{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav{height:64px}strong{font-size:21px;letter-spacing:-1px}nav span{margin-left:auto}
+span,small,th,summary{color:#606b82;font-size:13px}h1{font-size:28px;letter-spacing:-1px;margin:0}h2{font-size:17px;margin:0;letter-spacing:-.35px}
+.row{justify-content:space-between}.heading{margin:28px 0 20px}
+button,input,select{font:inherit;border:1px solid #dce0ea;background:white;border-radius:8px;color:inherit;padding:9px 12px;cursor:pointer}
+button:hover,select:hover{background:#edeaff}input{min-width:0}
+section,article{background:white;border:1px solid #e1e4ee;border-radius:14px;padding:20px;box-shadow:0 2px 4px #17245204}
+article{flex:1;min-width:210px}article b{display:block;font-size:29px;letter-spacing:-1px;margin:6px 0}
+section,.alert{margin-top:16px}.alert{background:#fff5e8;border:1px solid #f5dab4;padding:13px 18px;border-radius:12px;color:#844310}
+.alert button{margin-left:auto;background:transparent;border-color:#ebc997;font-weight:600}
+.tabs{background:#f2f3f8;border-radius:9px;padding:4px}.tabs button{background:transparent;border:none;font-size:13px;padding:7px 13px}
+.tabs [aria-pressed=true]{background:white;color:#6043cd;box-shadow:0 1px 4px #14204922;font-weight:600}
+canvas{display:block;width:100%;height:218px;margin-top:14px;touch-action:pan-y}
+#tip{position:fixed;pointer-events:none;background:#202640;color:white;padding:9px;border-radius:7px;font-size:13px}
+.scroll{overflow:auto;margin:15px -20px -20px}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right}
+th,td{padding:13px 20px;border-top:1px solid #edf0f5}th{background:#fafbfe;font-weight:500}
+td:first-child,th:first-child{text-align:left}td button{border:none;padding:0;color:#5238bb;font-weight:600}
+.up{color:#b54420}.down{color:#087963}details{margin:20px 0 40px;line-height:1.9}summary{cursor:pointer}
+@media(max-width:720px){.filters{gap:6px}.filters input{width:44%;padding:8px 3px}article{min-width:100%;padding:12px}article b{font-size:23px}nav span{font-size:11px}section{padding:14px}.scroll{margin:12px -14px -14px}}
+</style>
+<header><nav><svg width="33" height="33" viewBox="0 0 34 34"><rect width="34" height="34" rx="10" fill="#6549df"/><path d="M5 18H11L15 8L20 26L24 15H29" stroke="white" stroke-width="2.5" fill="none" stroke-linejoin="round"/></svg><strong>Pulse</strong><span id="stamp"></span></nav></header>
+<main>
+<div class="row heading"><h1>Service overview</h1>
+<div class="filters"><select id="service" aria-label="Service"><option value="">All services</option></select>
+<input type="date" id="start" aria-label="Start date">–<input type="date" id="end" aria-label="End date"><button id="reset">Reset</button></div></div>
+<div id="dashboard">Loading usage…</div>
+<details><summary id="summary">Data notes</summary><div id="notes"></div></details>
+</main><div id="tip" hidden></div>
+<script type="module">
+import {totals,change} from './metrics.mjs'
+const $=id=>document.getElementById(id)
+const fmt=n=>n==null?'—':n.toLocaleString('en-US')
+const pct=n=>n==null?'—':n.toFixed(2)+'%'
+const money=n=>n==null?'—':'$'+n.toLocaleString('en-US',{minimumFractionDigits:2})
+const label=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
+const metrics={rate:['Error rate',pct,'#6848df'],requests:['Requests',fmt,'#2178ce'],cost:['Spend',money,'#00897a']}
+let metric='rate',points=[],query=''
+const service=$('service'),start=$('start'),end=$('end'),dash=$('dashboard')
+async function boot(){
+ const {rows,notes}=await (await fetch('/api/usage')).json()
+ const days=[...new Set(rows.map(r=>r.date))].sort()
+ const names=[...new Set(rows.map(r=>r.service))].sort()
+ names.forEach(s=>service.add(new Option(s,s)))
+ for(const input of [start,end]){input.min=days[0];input.max=days.at(-1)}
+ $('stamp').textContent='Data through '+label(end.max)+', '+end.max.slice(0,4)
+ $('summary').textContent='Data notes · '+notes.length+' issues in the full dataset'
+ $('notes').innerText=notes.join('\n')+'\nTotals use available readings. Peak p95 is the highest daily p95. Changes are in percentage points (pp).'
+ function reset(){start.value=start.min;end.value=end.max;service.value='';metric='rate';render()}
+ function focusService(s){service.value=s;render();window.scrollTo(0,0)}
+ function render(){
+  query=''
+  $('tip').hidden=true
+  if(!start.value||!end.value||!start.validity.valid||!end.validity.valid||start.value>end.value){
+    dash.textContent='Choose a valid range within '+label(start.min)+' – '+label(end.max)+' 2026.';return
+  }
+  const dates=days.filter(d=>d>=start.value&&d<=end.value)
+  const selected=names.filter(s=>!service.value||service.value===s)
+  const data=rows.filter(r=>dates.includes(r.date)&&selected.includes(r.service))
+  if(!data.length){dash.textContent='No readings for this selection. See data notes below.';return}
+  const t=totals(data),expected=selected.length*dates.length
+  points=dates.map(date=>{
+    const sample=data.filter(r=>r.date===date)
+    return {date,...(sample.length?totals(sample):{}),partial:sample.length<selected.length,missingCost:sample.some(r=>r.cost_usd==null)}
+  })
+  const stats=selected.map(name=>{
+    const sample=data.filter(r=>r.service===name)
+    return {name,...totals(sample),diff:change(sample,dates),count:sample.length}
+  }).sort((a,b)=>(b.diff?.delta??-Infinity)-(a.diff?.delta??-Infinity))
+  const top=stats[0],d=top.diff,n=Math.min(7,Math.floor(dates.length/2))
+  const card=(title,value,sub)=>'<article><span>'+title+'</span><b>'+value+'</b><small>'+sub+'</small></article>'
+  dash.innerHTML='<div class="cards">'+card('Total requests',fmt(t.requests),data.length+' of '+expected+' service days')+
+    card('Error rate',pct(t.rate),fmt(t.errors)+' failed requests')+
+    card('Spend (USD)',money(t.cost),data.filter(r=>r.cost_usd!=null).length+' of '+expected+' cost readings')+'</div>'+
+    (d?.delta>=0.5?'<div class="alert"><b>⚠ &nbsp; Check '+top.name+'</b> Error rate rose from '+pct(d.prior)+' to '+pct(d.recent)+' in the last '+n+' days vs. the previous '+n+'.'+(!service.value?'<button id="inspect">Inspect service →</button>':'')+'</div>':'')+
+    '<section><div class="row"><h2 id="chartTitle"></h2><div class="tabs">'+Object.keys(metrics).map(k=>'<button data-key="'+k+'">'+metrics[k][0]+'</button>').join('')+'</div></div><canvas tabindex="0" aria-label="Daily trend. Use arrow keys for values."></canvas><small id="foot"></small></section>'+
+    '<section><div class="row"><h2>Service breakdown</h2><input type="search" placeholder="Search services" aria-label="Search services" id="search"></div><p><small>'+(n?'Error rate change compares '+label(dates.at(-n))+' – '+label(dates.at(-1))+' with '+label(dates.at(-2*n))+' – '+label(dates.at(-n-1)):'Select at least two days to compare error rates.')+'</small></p><div class="scroll"><table><thead><tr><th>Service</th><th>Requests</th><th>Errors</th><th>Error rate</th><th>Change ↓</th><th>Peak p95</th><th>Spend</th></tr></thead><tbody id="body"></tbody></table></div></section>'
+  $('inspect')?.addEventListener('click',()=>focusService(top.name))
+  function table(){
+   $('body').innerHTML=stats.filter(s=>s.name.includes(query)).map(s=>{
+    const v=s.diff?.delta
+    return '<tr><td><button>'+s.name+'</button>'+(s.count<dates.length?' (partial)':'')+'</td><td>'+fmt(s.requests)+'</td><td>'+fmt(s.errors)+'</td><td>'+pct(s.rate)+'</td><td class="'+(v>0?'up':'down')+'">'+(v==null?'—':(v>0?'+':'')+v.toFixed(2)+' pp')+'</td><td>'+(s.peak==null?'—':fmt(s.peak)+' ms')+'</td><td>'+money(s.cost)+'</td></tr>'
+   }).join('')||'<tr><td colspan="7">No matching services</td></tr>'
+   document.querySelectorAll('td button').forEach(b=>b.onclick=()=>focusService(b.textContent))
+  }
+  $('search').oninput=e=>{query=e.target.value.toLowerCase().trim();table()}
+  table()
+  document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>{metric=b.dataset.key;draw()})
+  draw()
+ }
+ for(const el of [service,start,end])el.onchange=render
+ $('reset').onclick=reset
+ reset()
+ window.onresize=()=>{if(document.querySelector('canvas'))draw()}
+}
+function draw(active=-1){
+ const [title,format,color]=metrics[metric]
+ $('chartTitle').textContent='Daily '+title.toLowerCase()
+ document.querySelectorAll('[data-key]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.key===metric))
+ const c=document.querySelector('canvas'),ctx=c.getContext('2d'),w=c.clientWidth,r=devicePixelRatio
+ c.width=w*r;c.height=218*r;ctx.scale(r,r)
+ const last=points.length-1, values=points.map(p=>p[metric])
+ const max=Math.max(...values.map(v=>v??0)) * 1.12 || 1
+ const x=i=>56+(w-82)*(last?i/last:.5),y=v=>184-166*v/max
+ ctx.font='12px system-ui';ctx.fillStyle='#65728a'
+ for(let i=0;i<=4;i++){
+  const v=max*i/4
+  ctx.textAlign='right'
+  ctx.fillText(metric==='rate'?pct(v):(metric==='cost'?'$':'')+v.toLocaleString('en-US',{notation:'compact',maximumFractionDigits:1}),49,y(v)+4)
+  ctx.fillStyle='#e8ecf4';ctx.fillRect(56,y(v),w-80,1);ctx.fillStyle='#65728a'
+ }
+ ctx.textAlign='center'
+ const ticks=Math.min(last,Math.max(1,Math.floor((w-82)/75)))
+ for(let j=0;j<=ticks;j++){
+  const i=Math.round(last*j/(ticks||1))
+  ctx.fillText(label(points[i].date),x(i),210)
+ }
+ const gradient=ctx.createLinearGradient(0,10,0,185)
+ gradient.addColorStop(0,color+'40');gradient.addColorStop(1,color+'03')
+ ctx.strokeStyle=color;ctx.lineWidth=2.6;ctx.lineJoin='round'
+ for(let i=0;i<=last;i++){
+  if(values[i]==null)continue
+  const begin=i
+  ctx.beginPath();ctx.moveTo(x(i),y(values[i]))
+  while(values[i+1]!=null){i++;ctx.lineTo(x(i),y(values[i]))}
+  ctx.stroke();ctx.lineTo(x(i),184);ctx.lineTo(x(begin),184);ctx.closePath();ctx.fillStyle=gradient;ctx.fill()
+ }
+ const partial=p=>p.partial||(metric==='cost'&&p.missingCost)
+ values.forEach((v,i)=>{
+  if(v==null)return
+  ctx.beginPath();ctx.arc(x(i),y(v),i===active?6:3.3,0,Math.PI*2)
+  ctx.fillStyle=partial(points[i])?'#d57a13':color;ctx.fill()
+ })
+ const info=i=>label(points[i].date)+' · '+format(values[i])+(partial(points[i])?' (partial)':'')
+ $('foot').textContent=active>=0?info(active):values.every(v=>v==null)?'No readings available':points.some(partial)?'Orange points indicate partial totals. Gaps indicate missing readings.':''
+ c.onpointermove=e=>draw(Math.max(0,Math.min(last,Math.round((e.clientX-c.getBoundingClientRect().left-56)*last/(w-82)))))
+ c.onpointerleave=()=>draw()
+ c.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key))draw(Math.max(0,Math.min(last,active+(e.key==='ArrowRight'?1:-1))))}
+}
+boot().catch(e=>{console.error(e);dash.textContent='Unable to load usage. Check the server and reload.'})
+</script></html>
